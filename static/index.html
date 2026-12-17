@@ -198,7 +198,7 @@ function render(d, animate) {
     <div class="line big"><span>Net P&amp;L</span><span class="${cls(r.net_pnl)}">${sgn(r.net_pnl)}</span></div>
     <div class="line"><span>Settled bets</span><span class="${cls(r.settled_pnl)}">${sgn(r.settled_pnl)}</span></div>
     <div class="line"><span>Still open (paper)</span><span class="${cls(r.open_pnl)}">${sgn(r.open_pnl)}</span></div>
-    <div class="line"><span>Bets resolved</span><span>${r.resolved.toLocaleString()}</span></div>
+    <div class="line"><span>Bets closed or settled</span><span>${r.resolved.toLocaleString()}</span></div>
     <div class="line"><span>Won</span><span>${pct(r.win_rate)}</span></div>
     <div class="sec">
       <div class="line"><span>Profit from best 10 bets</span><span>${pct(r.top_n_share)}</span></div>

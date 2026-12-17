@@ -14,8 +14,8 @@ def pos(title, status, pnl, avg=0.5, value=0.0, event=None, outcome="Yes", **kw)
 
 def lottery_wallet():
     # two huge longshot hits, a long tail of small losers
-    ps = [pos("Long shot A", "REDEEMABLE", 9000, avg=0.03), pos("Long shot B", "CLOSED", 4000, avg=0.05)]
-    ps += [pos(f"Grind {i}", "REDEEMABLE_LOST", -150, avg=0.6) for i in range(60)]
+    ps = [pos("Long shot A", "REDEEMABLE", 9000, avg=0.03, redeemable=True), pos("Long shot B", "CLOSED", 4000, avg=0.05)]
+    ps += [pos(f"Grind {i}", "REDEEMABLE", -150, avg=0.6, redeemable=True) for i in range(60)]
     ps += [pos("Open bet", "OPEN", 500, avg=0.4, value=2500, event="Election")]
     return ps
 
@@ -90,6 +90,7 @@ def test_fetch_all_paginates_and_dedupes():
 
     def positions(p):
         calls.append((p["status"], p["cursor"]))
+        assert (p["include_archived"] is None) == (p["status"] == "CLOSED")
         if p["status"] != "CLOSED":
             return {"data": [], "pagination": {"has_more": False}}
         if p["cursor"] is None:

@@ -8,7 +8,9 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import data
-from .metrics import track_record
+import logging
+
+from .metrics import is_open, track_record
 from .sizing import sizing_check
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -43,11 +45,12 @@ def audit(q: str = Query(..., max_length=200), cash: float | None = Query(None, 
     try:
         w = load_wallet(wallet)
     except Exception:
+        logging.exception("data api failed for %s", wallet)
         raise HTTPException(502, "Couldn't reach Polymarket's data API. Try again in a minute.")
     rec = track_record(w["positions"], w["curve"], w["partial"]).to_dict()
     out = {"wallet": wallet, "name": name, "fetched_at": w["fetched_at"], "record": rec}
     if cash is not None:
-        open_pos = [p for p in w["positions"] if p.get("status", "OPEN") == "OPEN"]
+        open_pos = [p for p in w["positions"] if is_open(p)]
         slugs = {p["event_slug"] for p in open_pos if p.get("negative_risk") and p.get("event_slug")}
         try:
             out["sizing"] = sizing_check(open_pos, data.fetch_events(slugs), cash)

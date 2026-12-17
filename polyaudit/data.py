@@ -15,7 +15,9 @@ DATA_API = "https://data-api.polymarket.com/v2"
 GAMMA_API = "https://gamma-api.polymarket.com"
 UA = {"User-Agent": "polyaudit (+https://github.com/idk-life-man/polyaudit)"}
 
-STATUSES = ("OPEN", "REDEEMABLE", "REDEEMABLE_LOST", "MERGEABLE", "CLOSED")
+# OPEN is a superset (it includes settled-but-unredeemed rows, which keep row status
+# REDEEMABLE); CLOSED is positions the wallet exited or redeemed. Together: everything.
+STATUSES = ("OPEN", "CLOSED")
 PAGE = 500
 MAX_PER_STATUS = 20_000  # 40 pages; anything past this is flagged as partial
 
@@ -51,8 +53,9 @@ def resolve_wallet(query: str, get=http_get) -> tuple[str, str | None]:
 def fetch_status(wallet: str, status: str, get=http_get) -> tuple[list[dict], bool]:
     out, cursor = [], None
     while True:
-        page = get(f"{DATA_API}/positions", {"user": wallet, "status": status, "limit": PAGE,
-                                             "cursor": cursor, "include_archived": "true"})
+        page = get(f"{DATA_API}/positions", {"user": wallet, "status": status, "limit": PAGE, "cursor": cursor,
+                                             # the API rejects include_archived together with CLOSED
+                                             "include_archived": "true" if status != "CLOSED" else None})
         out.extend(page.get("data") or [])
         pag = page.get("pagination") or {}
         cursor = pag.get("next_cursor")
@@ -69,7 +72,7 @@ def fetch_all_positions(wallet: str, get=http_get) -> tuple[list[dict], bool]:
     for rows, cut in parts:
         partial |= cut
         for p in rows:
-            key = (p.get("token_id") or p.get("condition_id"), p.get("outcome_index"), p.get("status"))
+            key = (p.get("token_id") or p.get("condition_id"), p.get("outcome_index"), p.get("status"), status)
             if key not in seen:
                 seen.add(key)
                 out.append(p)

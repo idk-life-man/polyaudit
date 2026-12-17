@@ -9,7 +9,9 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 
-RESOLVED = {"CLOSED", "REDEEMABLE", "REDEEMABLE_LOST", "MERGEABLE"}
+def is_open(p: dict) -> bool:
+    """Still live. Settled-but-unredeemed rows come back under OPEN with row status REDEEMABLE."""
+    return p.get("status", "OPEN") == "OPEN" and not p.get("redeemable")
 LONGSHOT = 0.10  # average entry price below this = lottery ticket
 TOP_N = 10
 
@@ -71,10 +73,9 @@ def track_record(positions: list[dict], curve_points: list[dict] | None = None, 
     by_event = defaultdict(float)
     for p in positions:
         x = pnl_of(p)
-        st = p.get("status", "OPEN")
         r.net_pnl += x
         pnls.append((x, p))
-        if st == "OPEN":
+        if is_open(p):
             r.open_pnl += x
             v = _f(p.get("current_value"))
             if v > 0:
@@ -83,9 +84,8 @@ def track_record(positions: list[dict], curve_points: list[dict] | None = None, 
                 by_event[p.get("event_title") or p.get("title") or "?"] += v
         else:
             r.settled_pnl += x
-            if st in RESOLVED:
-                r.resolved += 1
-                r.wins += x > 0
+            r.resolved += 1
+            r.wins += x > 0
         if x > 0:
             r.gross_profit += x
             if 0 < _f(p.get("avg_price")) < LONGSHOT:
