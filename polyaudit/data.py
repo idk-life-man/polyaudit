@@ -1,7 +1,13 @@
 """Polymarket public data, no keys.
 
-Data API v2: positions (every status), user-pnl (recent PnL curve).
-Gamma: profile search (username -> wallet), events (for multi-outcome markets).
+Data API v2:
+  /user-stats   all-time P&L breakdown (trading, fees, rebates, unrealized) - the source of truth
+  /positions    CLOSED sorted by realized P&L (biggest wins), OPEN sorted by value (current book)
+  /user-pnl     daily P&L for the last month
+Gamma: profile search (username -> wallet), events (multi-outcome markets for the sizing check).
+
+Why not just sum /positions? Losing positions on markets that have gone inactive drop out of
+/positions entirely, so a sum over positions shows the winners and misses most of the losers.
 """
 from __future__ import annotations
 
@@ -14,12 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 DATA_API = "https://data-api.polymarket.com/v2"
 GAMMA_API = "https://gamma-api.polymarket.com"
 UA = {"User-Agent": "polyaudit (+https://github.com/idk-life-man/polyaudit)"}
-
-# OPEN is a superset (it includes settled-but-unredeemed rows, which keep row status
-# REDEEMABLE); CLOSED is positions the wallet exited or redeemed. Together: everything.
-STATUSES = ("OPEN", "CLOSED")
 PAGE = 500
-MAX_PER_STATUS = 20_000  # 40 pages; anything past this is flagged as partial
+MAX_OPEN_PAGES = 4
 
 ADDR = re.compile(r"0x[0-9a-fA-F]{40}")
 
@@ -50,33 +52,32 @@ def resolve_wallet(query: str, get=http_get) -> tuple[str, str | None]:
     return pick["proxyWallet"].lower(), pick.get("name")
 
 
-def fetch_status(wallet: str, status: str, get=http_get) -> tuple[list[dict], bool]:
+def fetch_stats(wallet: str, get=http_get) -> dict:
+    return (get(f"{DATA_API}/user-stats", {"user": wallet}) or {}).get("data") or {}
+
+
+def fetch_top_wins(wallet: str, get=http_get) -> list[dict]:
+    page = get(f"{DATA_API}/positions", {"user": wallet, "status": "CLOSED", "limit": PAGE,
+                                         "sort_by": "REALIZED_PNL", "sort_direction": "DESC"})
+    return page.get("data") or []
+
+
+def fetch_open(wallet: str, get=http_get) -> tuple[list[dict], bool]:
+    """OPEN is a superset: it also holds settled-but-unredeemed rows (row status REDEEMABLE)."""
     out, cursor = [], None
-    while True:
-        page = get(f"{DATA_API}/positions", {"user": wallet, "status": status, "limit": PAGE, "cursor": cursor,
-                                             # the API rejects include_archived together with CLOSED
-                                             "include_archived": "true" if status != "CLOSED" else None})
-        out.extend(page.get("data") or [])
+    for _ in range(MAX_OPEN_PAGES):
+        page = get(f"{DATA_API}/positions", {"user": wallet, "status": "OPEN", "limit": PAGE, "cursor": cursor,
+                                             "sort_by": "CURRENT_VALUE", "sort_direction": "DESC",
+                                             "include_archived": "true"})
+        rows = page.get("data") or []
+        out.extend(rows)
         pag = page.get("pagination") or {}
         cursor = pag.get("next_cursor")
         if not pag.get("has_more") or not cursor:
             return out, False
-        if len(out) >= MAX_PER_STATUS:
-            return out, True
-
-
-def fetch_all_positions(wallet: str, get=http_get) -> tuple[list[dict], bool]:
-    with ThreadPoolExecutor(len(STATUSES)) as ex:
-        parts = list(ex.map(lambda s: fetch_status(wallet, s, get), STATUSES))
-    seen, out, partial = set(), [], False
-    for status, (rows, cut) in zip(STATUSES, parts):
-        partial |= cut
-        for p in rows:
-            key = (p.get("token_id") or p.get("condition_id"), p.get("outcome_index"), p.get("status"), status)
-            if key not in seen:
-                seen.add(key)
-                out.append(p)
-    return out, partial
+        if rows and float(rows[-1].get("current_value") or 0) <= 0:
+            return out, False  # sorted by value: the rest is worthless dust
+    return out, True
 
 
 def fetch_pnl_curve(wallet: str, get=http_get) -> list[dict]:
@@ -85,6 +86,17 @@ def fetch_pnl_curve(wallet: str, get=http_get) -> list[dict]:
         return ((res or {}).get("data") or {}).get("points") or []
     except Exception:
         return []
+
+
+def fetch_wallet(wallet: str, get=http_get) -> dict:
+    with ThreadPoolExecutor(4) as ex:
+        f_stats = ex.submit(fetch_stats, wallet, get)
+        f_wins = ex.submit(fetch_top_wins, wallet, get)
+        f_open = ex.submit(fetch_open, wallet, get)
+        f_curve = ex.submit(fetch_pnl_curve, wallet, get)
+        open_rows, open_partial = f_open.result()
+        return {"stats": f_stats.result(), "wins": f_wins.result(), "open": open_rows,
+                "open_partial": open_partial, "curve": f_curve.result()}
 
 
 def fetch_events(slugs: set[str], get=http_get) -> dict[str, dict]:

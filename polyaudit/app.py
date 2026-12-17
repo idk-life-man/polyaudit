@@ -24,9 +24,8 @@ def load_wallet(wallet: str) -> dict:
     hit = _cache.get(wallet)
     if hit and time.time() - hit[0] < CACHE_TTL:
         return hit[1]
-    positions, partial = data.fetch_all_positions(wallet)
-    curve = data.fetch_pnl_curve(wallet)
-    out = {"positions": positions, "partial": partial, "curve": curve, "fetched_at": int(time.time())}
+    out = data.fetch_wallet(wallet)
+    out["fetched_at"] = int(time.time())
     _cache[wallet] = (time.time(), out)
     if len(_cache) > 500:  # keep memory bounded
         for k, _ in sorted(_cache.items(), key=lambda kv: kv[1][0])[:100]:
@@ -47,10 +46,10 @@ def audit(q: str = Query(..., max_length=200), cash: float | None = Query(None, 
     except Exception:
         logging.exception("data api failed for %s", wallet)
         raise HTTPException(502, "Couldn't reach Polymarket's data API. Try again in a minute.")
-    rec = track_record(w["positions"], w["curve"], w["partial"]).to_dict()
+    rec = track_record(w["stats"], w["wins"], w["open"], w["curve"], w["open_partial"]).to_dict()
     out = {"wallet": wallet, "name": name, "fetched_at": w["fetched_at"], "record": rec}
     if cash is not None:
-        open_pos = [p for p in w["positions"] if is_open(p)]
+        open_pos = [p for p in w["open"] if is_open(p)]
         slugs = {p["event_slug"] for p in open_pos if p.get("negative_risk") and p.get("event_slug")}
         try:
             out["sizing"] = sizing_check(open_pos, data.fetch_events(slugs), cash)
