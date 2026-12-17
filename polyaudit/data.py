@@ -69,7 +69,7 @@ def fetch_all_positions(wallet: str, get=http_get) -> tuple[list[dict], bool]:
     with ThreadPoolExecutor(len(STATUSES)) as ex:
         parts = list(ex.map(lambda s: fetch_status(wallet, s, get), STATUSES))
     seen, out, partial = set(), [], False
-    for rows, cut in parts:
+    for status, (rows, cut) in zip(STATUSES, parts):
         partial |= cut
         for p in rows:
             key = (p.get("token_id") or p.get("condition_id"), p.get("outcome_index"), p.get("status"), status)
